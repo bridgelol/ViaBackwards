@@ -25,6 +25,8 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
 
     private int jukeboxContainerId = -1;
     private @Nullable PacketWrapper queuedCommandsPacket;
+    private boolean earlyCompressionEnabled;
+    private boolean serverWillEnableCompressionOnAck;
 
     public int jukeboxContainerId() {
         return jukeboxContainerId;
@@ -42,5 +44,21 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
         final PacketWrapper packet = this.queuedCommandsPacket;
         this.queuedCommandsPacket = null;
         return packet;
+    }
+
+    public boolean earlyCompressionEnabled() {
+        return earlyCompressionEnabled;
+    }
+
+    public void setEarlyCompressionEnabled(final boolean earlyCompressionEnabled) {
+        this.earlyCompressionEnabled = earlyCompressionEnabled;
+    }
+
+    public boolean serverWillEnableCompressionOnAck() {
+        return serverWillEnableCompressionOnAck;
+    }
+
+    public void setServerWillEnableCompressionOnAck(final boolean serverWillEnableCompressionOnAck) {
+        this.serverWillEnableCompressionOnAck = serverWillEnableCompressionOnAck;
     }
 }

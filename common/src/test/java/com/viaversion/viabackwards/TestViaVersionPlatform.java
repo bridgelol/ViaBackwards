@@ -17,11 +17,14 @@
  */
 package com.viaversion.viabackwards;
 
+import com.viaversion.viaversion.api.configuration.RateLimitConfig;
 import com.viaversion.viaversion.configuration.AbstractViaConfig;
 import com.viaversion.viaversion.platform.UserConnectionViaVersionPlatform;
 import java.util.logging.Logger;
 
 final class TestViaVersionPlatform extends UserConnectionViaVersionPlatform {
+
+    private static final RateLimitConfig NO_RATE_LIMIT = new RateLimitConfig(false, -1, "", -1, -1, 0L, "", "");
 
     TestViaVersionPlatform() {
         super(null);
@@ -47,6 +50,16 @@ final class TestViaVersionPlatform extends UserConnectionViaVersionPlatform {
         return new AbstractViaConfig(null, null) {
             @Override
             public void reload() {
+            }
+
+            @Override
+            public RateLimitConfig getPacketTrackerConfig() {
+                return NO_RATE_LIMIT;
+            }
+
+            @Override
+            public RateLimitConfig getPacketSizeTrackerConfig() {
+                return NO_RATE_LIMIT;
             }
         };
     }

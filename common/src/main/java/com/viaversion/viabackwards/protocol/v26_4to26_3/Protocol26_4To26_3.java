@@ -28,6 +28,7 @@ import com.viaversion.viabackwards.protocol.v26_4to26_3.rewriter.ComponentRewrit
 import com.viaversion.viabackwards.protocol.v26_4to26_3.rewriter.EntityPacketRewriter26_4;
 import com.viaversion.viabackwards.protocol.v26_4to26_3.rewriter.RegistryDataRewriter26_4;
 import com.viaversion.viabackwards.protocol.v26_4to26_3.storage.ProtocolStorables26_4;
+import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.data.FullMappings;
 import com.viaversion.viaversion.api.data.ParticleMappings;
@@ -46,6 +47,7 @@ import com.viaversion.viaversion.libs.fastutil.ints.IntList;
 import com.viaversion.viaversion.libs.fastutil.ints.IntOpenHashSet;
 import com.viaversion.viaversion.libs.fastutil.ints.IntSet;
 import com.viaversion.viaversion.protocols.base.ClientboundLoginPackets;
+import com.viaversion.viaversion.protocols.base.ServerboundLoginPackets;
 import com.viaversion.viaversion.protocols.v1_21_7to1_21_9.packet.ServerboundConfigurationPackets1_21_9;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundConfigurationPackets26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
@@ -57,6 +59,7 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundConfigurationPackets26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPacket26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.LoginCompressionProvider;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter26_4;
 import com.viaversion.viaversion.rewriter.BlockRewriter;
 import com.viaversion.viaversion.rewriter.ParticleRewriter;
@@ -68,6 +71,7 @@ import static com.viaversion.viaversion.util.ProtocolUtil.packetTypeMap;
 public final class Protocol26_4To26_3 extends BackwardsProtocol<ClientboundPacket26_4, ClientboundPacket26_3, ServerboundPacket26_3, ServerboundPacket26_3> {
 
     public static final BackwardsMappingData MAPPINGS = new BackwardsMappingData("26.4", "26.3", Protocol26_3To26_4.class);
+    private static final byte CONNECTION_OPTION_COMPRESSION = 0x02;
     private static final int DEBUG_SUBSCRIPTION_ENTITY_PATHS = 5;
     private static final int FLUID_FLOWING_WATER_26_3 = 1;
     private static final int FLUID_WATER_26_3 = 2;
@@ -134,14 +138,57 @@ public final class Protocol26_4To26_3 extends BackwardsProtocol<ClientboundPacke
         registryDataRewriter.remove("block_sound_set");
         registryDataRewriter.remove("dispense_behavior");
 
+        registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_COMPRESSION, wrapper -> {
+            final int threshold = wrapper.passthrough(Types.VAR_INT);
+            final ProtocolStorables26_4 storables = wrapper.user().storables(this);
+            if (threshold >= 0) {
+                storables.setEarlyCompressionEnabled(true);
+                if (wrapper.user().isServerSide()) {
+                    // 26.3 clients enable compression immediately on 0x03, whereas 26.4 servers defer until login_acknowledged
+                    Via.getManager().getProviders().get(LoginCompressionProvider.class).enableEarlyLoginCompression(wrapper.user(), threshold);
+                }
+            } else {
+                storables.setEarlyCompressionEnabled(false);
+                storables.setServerWillEnableCompressionOnAck(false);
+                if (wrapper.user().isServerSide()) {
+                    Via.getManager().getProviders().get(LoginCompressionProvider.class).disableEarlyLoginCompression(wrapper.user());
+                }
+            }
+        });
         registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_FINISHED, wrapper -> {
             wrapper.passthrough(Types.UUID); // UUID
             wrapper.passthrough(Types.STRING); // Name
             wrapper.passthrough(Types.PROFILE_PROPERTY_ARRAY);
             wrapper.passthrough(Types.UUID); // Session ID
-            wrapper.read(Types.BYTE); // Strip connection options
+            final byte options = wrapper.read(Types.BYTE); // Strip connection options
+            final ProtocolStorables26_4 storables = wrapper.user().storables(this);
+            storables.setServerWillEnableCompressionOnAck((options & CONNECTION_OPTION_COMPRESSION) != 0);
         });
-        cancelClientbound(State.LOGIN, ClientboundLoginPackets.APPLY_OPTIONS.getId());
+        registerClientbound(State.LOGIN, ClientboundLoginPackets.APPLY_OPTIONS.getId(), -1, wrapper -> {
+            final byte options = wrapper.read(Types.BYTE);
+            wrapper.cancel();
+            if ((options & CONNECTION_OPTION_COMPRESSION) != 0) {
+                final ProtocolStorables26_4 storables = wrapper.user().storables(this);
+                if (storables.earlyCompressionEnabled()) {
+                    storables.setEarlyCompressionEnabled(false);
+                    if (wrapper.user().isServerSide()) {
+                        Via.getManager().getProviders().get(LoginCompressionProvider.class).disableEarlyLoginCompression(wrapper.user());
+                    }
+                }
+                wrapper.create(ServerboundLoginPackets.OPTIONS_APPLIED).sendToServer(Protocol26_4To26_3.class);
+            }
+        });
+        registerServerbound(State.LOGIN, ServerboundLoginPackets.LOGIN_ACKNOWLEDGED, wrapper -> {
+            final ProtocolStorables26_4 storables = wrapper.user().storables(this);
+            if (storables.earlyCompressionEnabled() && storables.serverWillEnableCompressionOnAck()) {
+                storables.setEarlyCompressionEnabled(false);
+                storables.setServerWillEnableCompressionOnAck(false);
+                if (wrapper.user().isServerSide()) {
+                    // Remove temporary early handlers right before the 26.4 server installs its own decompress/compress
+                    Via.getManager().getProviders().get(LoginCompressionProvider.class).disableEarlyLoginCompression(wrapper.user());
+                }
+            }
+        });
 
         registerClientbound(ClientboundConfigurationPackets26_4.TRANSFER, this::handleTransfer);
         registerClientbound(ClientboundPackets26_4.TRANSFER, this::handleTransfer);
